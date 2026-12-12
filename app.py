@@ -1,6 +1,7 @@
 """Веб-прототип автоматического отбора кадров с животными."""
 
 import csv
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -72,14 +73,18 @@ def analyze(detector, photos, threshold):
     frames = []
     errors = []
     progress = st.progress(0, text="Проверяю снимки")
-    for index, (name, source, expected) in enumerate(photos, start=1):
-        try:
-            image = load_photo(source)
-        except (OSError, Image.DecompressionBombError):
-            errors.append(name)
-        else:
-            frames.append(Frame(name, image, detector.detect(image, threshold), expected))
-        progress.progress(index / len(photos), text=f"Проверено файлов: {index} из {len(photos)}")
+    # Пока модель проверяет текущий кадр, следующие могут скачиваться.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(load_photo, source) for _, source, _ in photos]
+        for index, (name, _, expected) in enumerate(photos, start=1):
+            future = futures[index - 1]
+            try:
+                image = future.result()
+            except (OSError, Image.DecompressionBombError):
+                errors.append(name)
+            else:
+                frames.append(Frame(name, image, detector.detect(image, threshold), expected))
+            progress.progress(index / len(photos), text=f"Проверено файлов: {index} из {len(photos)}")
     progress.empty()
     return frames, errors
 
