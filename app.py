@@ -4,6 +4,7 @@ import csv
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+from urllib.request import urlopen
 
 from PIL import Image, ImageOps
 import streamlit as st
@@ -36,10 +37,35 @@ def input_photos(source: str, uploads):
         with (DEMO_DIR / "manifest.csv").open(encoding="utf-8", newline="") as file:
             for row in csv.DictReader(file):
                 path = DEMO_DIR / row["filename"]
-                yield path.name, path, row["animal"] == "1"
+                source = path if path.is_file() else row["source_url"]
+                yield path.name, source, row["animal"] == "1"
     else:
         for photo in uploads:
             yield photo.name, BytesIO(photo.getvalue()), None
+
+
+def load_photo(source) -> Image.Image:
+    # GitHub содержит ссылки на оригиналы. Если снимок есть на диске,
+    # например в распакованном демо-наборе, используем его.
+    if isinstance(source, str):
+        with urlopen(source, timeout=15) as response:
+            source = BytesIO(response.read())
+        from_network = True
+    else:
+        from_network = False
+
+    with open_photo(source, formats=("JPEG", "PNG")) as original:
+        image = ImageOps.exif_transpose(original).convert("RGB")
+    image.thumbnail((1280, 1280))
+
+    if from_network:
+        # Приводим оригиналы к тому же размеру и качеству, что у демо-копий.
+        buffer = BytesIO()
+        image.save(buffer, format="JPEG", quality=88, optimize=True)
+        buffer.seek(0)
+        with open_photo(buffer, formats=("JPEG",)) as preview:
+            image = preview.copy()
+    return image
 
 
 def analyze(detector, photos, threshold):
@@ -48,9 +74,7 @@ def analyze(detector, photos, threshold):
     progress = st.progress(0, text="Проверяю снимки")
     for index, (name, source, expected) in enumerate(photos, start=1):
         try:
-            with open_photo(source, formats=('JPEG', 'PNG')) as original:
-                image = ImageOps.exif_transpose(original).convert("RGB")
-                image.thumbnail((1280, 1280))
+            image = load_photo(source)
         except (OSError, Image.DecompressionBombError):
             errors.append(name)
         else:
@@ -62,7 +86,7 @@ def analyze(detector, photos, threshold):
 
 def show_results(frames: list[Frame], errors: list[str], threshold: float) -> None:
     if errors:
-        st.warning("Не удалось открыть: " + ", ".join(errors))
+        st.warning("Не удалось загрузить или открыть: " + ", ".join(errors))
     if not frames:
         return
 
