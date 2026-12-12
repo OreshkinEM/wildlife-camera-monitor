@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+from urllib.error import URLError
 from urllib.request import urlopen
 
 from PIL import Image, ImageOps
@@ -45,12 +46,26 @@ def input_photos(source: str, uploads):
             yield photo.name, BytesIO(photo.getvalue()), None
 
 
+def download_demo_photo(url: str) -> BytesIO:
+    # LILA BC предлагает копии одного датасета в двух хранилищах.
+    mirror = url.replace(
+        "https://storage.googleapis.com/public-datasets-lila/",
+        "https://lilawildlife.blob.core.windows.net/lila-wildlife/",
+        1,
+    )
+    try:
+        with urlopen(url, timeout=15) as response:
+            return BytesIO(response.read())
+    except (URLError, TimeoutError):
+        with urlopen(mirror, timeout=20) as response:
+            return BytesIO(response.read())
+
+
 def load_photo(source) -> Image.Image:
     # GitHub содержит ссылки на оригиналы. Если снимок есть на диске,
     # например в распакованном демо-наборе, используем его.
     if isinstance(source, str):
-        with urlopen(source, timeout=15) as response:
-            source = BytesIO(response.read())
+        source = download_demo_photo(source)
         from_network = True
     else:
         from_network = False
